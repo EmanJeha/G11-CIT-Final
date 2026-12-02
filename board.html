@@ -44,12 +44,13 @@
 <div class="wrap">
   <span class="pill">Grade 11 · Term 1 · CIT Final Project · Teacher</span>
   <h1>📊 Student records · Online Store Database (SQL)</h1>
-  <p class="sub">Every student’s marks, live, for all sections. Records stay saved online: download them as a spreadsheet (CSV) for your mark book.</p>
+  <p class="sub">Every student’s marks, live. Choose <b>your branch and your section</b>: the numbers, the downloads and the clear button then work on that section only. Records stay saved online: download them as a spreadsheet (CSV) for your mark book.</p>
   <div class="kpis"><div class="kpi"><b id="kN">0</b><small>Students</small></div><div class="kpi"><b id="kS">0</b><small>Submitted</small></div><div class="kpi"><b id="kA">–</b><small>Average / 30</small></div><div class="kpi"><b id="kF">0</b><small>Full marks</small></div><div class="kpi"><b id="kL">0</b><small>Working now</small></div><div class="kpi"><b id="kH" style="font-size:30px">–</b><small>Hardest question</small></div></div>
   <div class="bar2">
     <input id="q" placeholder="🔍 Search name…">
+    <select id="fb"><option value="">All branches</option></select>
     <select id="fs"><option value="">All sections</option></select>
-    <select id="sort"><option value="total">Sort: mark</option><option value="name">Sort: name</option><option value="section">Sort: section</option><option value="updated">Sort: last active</option><option value="finished">Sort: submit time</option></select>
+    <select id="sort"><option value="total">Sort: mark</option><option value="name">Sort: name</option><option value="section">Sort: section</option><option value="branch">Sort: branch</option><option value="updated">Sort: last active</option><option value="finished">Sort: submit time</option></select>
     <button class="g" id="csv">⬇ Marks CSV</button>
     <button class="w" id="csvA">⬇ Answers CSV</button>
     <button class="w" id="json">💾 Backup (JSON)</button>
@@ -57,11 +58,11 @@
     <button class="w" id="remark">🔁 Re-mark all</button>
     <a class="w" href="index.html" target="_blank" rel="noopener">Open the student page ↗</a>
     <span style="flex:1"></span>
-    <button class="r" id="clear">🗑 Clear all records</button>
+    <button class="r" id="clear">🗑 Clear ALL (admin)</button>
     <span class="st" id="st">Connecting…</span>
   </div>
   <div class="legend" id="legend"></div>
-  <table class="t"><thead><tr><th data-k="name"># Name</th><th data-k="section">Section</th><th data-k="total">Mark</th><th>Questions (best mark)</th><th>Checks</th><th data-k="started">Started</th><th data-k="updated">Last active</th><th data-k="finished">Submitted</th><th>Status</th><th></th></tr></thead><tbody id="tb"></tbody></table>
+  <table class="t"><thead><tr><th data-k="name"># Name</th><th data-k="branch">Branch</th><th data-k="section">Section</th><th data-k="total">Mark</th><th>Questions (best mark)</th><th>Checks</th><th data-k="started">Started</th><th data-k="updated">Last active</th><th data-k="finished">Submitted</th><th>Status</th><th></th></tr></thead><tbody id="tb"></tbody></table>
   <div class="empty" id="empty">No records yet. Students open <b>index.html</b>, type their full name and section, and appear here live.</div>
 </div>
 <div class="ov" id="pinOv"><div class="box" style="width:min(460px,100%)"><h1 style="font-size:32px">🔒 Teachers only</h1><p class="sub">Enter the teacher PIN.</p><input id="pin" type="password" inputmode="numeric"> <button class="ib" id="pinGo" style="font-size:18px;padding:12px 16px">Open ▶</button><p id="pinErr" style="color:#a31f1f"></p></div></div>
@@ -92,29 +93,35 @@
 
   function paint() {
     const all = Object.entries(R).map(([id, r]) => ({ id, ...r, total: tot(r) }));
-    const secs = [...new Set(all.map((r) => r.section).filter(Boolean))].sort(), fs = $('#fs'), cur = fs.value;
-    fs.innerHTML = '<option value="">All sections</option>' + secs.map((s) => `<option ${s === cur ? 'selected' : ''}>${esc(s)}</option>`).join('');
+    const BR = window.BRANCHES || {}, fb = $('#fb'); let curB = fb.value;
+    if (!fb.dataset.init) { const w = (new URLSearchParams(location.search).get('branch') || '').toLowerCase(); if (BR[w]) curB = w; fb.dataset.init = '1'; }
+    fb.innerHTML = '<option value="">All branches</option>' + Object.entries(BR).map(([k, v]) => `<option value="${k}" ${k === curB ? 'selected' : ''}>${esc(v)}</option>`).join('');
+    const inB = all.filter((r) => !fb.value || r.branch === fb.value);
+    const secs = [...new Set(inB.map((r) => r.section).filter(Boolean))].sort(), fs = $('#fs'); let cur = fs.value;
+    if (!fs.dataset.init) { const want = new URLSearchParams(location.search).get('section'); if (want) { cur = want.toUpperCase(); if (!secs.includes(cur)) secs.push(cur); } fs.dataset.init = '1'; }
+    fs.innerHTML = '<option value="">All sections</option>' + secs.sort().map((s) => `<option ${s === cur ? 'selected' : ''}>${esc(s)}</option>`).join('');
     const q = $('#q').value.trim().toLowerCase(), sk = $('#sort').value, now = Date.now();
-    let rows = all.filter((r) => (!q || (r.name || '').toLowerCase().includes(q)) && (!fs.value || r.section === fs.value));
-    rows.sort((a, b) => sk === 'name' ? (a.name || '').localeCompare(b.name || '') : sk === 'section' ? ((a.section || '').localeCompare(b.section || '') || (a.name || '').localeCompare(b.name || '')) : sk === 'finished' ? ((a.finished || 9e15) - (b.finished || 9e15)) : ((b[sk] || 0) - (a[sk] || 0)));
+    const scope = inB.filter((r) => !fs.value || r.section === fs.value);
+    let rows = scope.filter((r) => !q || (r.name || '').toLowerCase().includes(q));
+    rows.sort((a, b) => sk === 'name' ? (a.name || '').localeCompare(b.name || '') : sk === 'section' || sk === 'branch' ? ((a[sk] || '').localeCompare(b[sk] || '') || (a.section || '').localeCompare(b.section || '') || (a.name || '').localeCompare(b.name || '')) : sk === 'finished' ? ((a.finished || 9e15) - (b.finished || 9e15)) : ((b[sk] || 0) - (a[sk] || 0)));
     $('#tb').innerHTML = rows.map((r, i) => { const active = now - (r.updated || 0) < 3 * 60000;
       const st = r.finished ? '<span class="tag done">SUBMITTED</span>' : active ? '<span class="tag live">WORKING</span>' : '<span class="tag idle">NOT SUBMITTED</span>';
       const chips = Q.map((qq, k) => { const m = mk(r, k); return `<span class="mk ${m < 0 ? '' : m === qq.marks ? 'full' : m > 0 ? 'part' : 'zero'}" title="Q${k + 1} ${esc(qq.title)}: ${m < 0 ? 'not checked' : m + '/' + qq.marks}">${m < 0 ? '–' : m}</span>`; }).join('');
       const checks = (r.checks || []).reduce((a, b) => a + (b || 0), 0);
-      return `<tr><td><b>${i + 1}.</b> ${esc(r.name)}</td><td><b>${esc(r.section || '–')}</b></td><td><span class="pb"><i style="width:${Math.round(100 * r.total / 30)}%"></i></span><b style="font-size:18px">${r.total}</b>/30</td><td>${chips}</td><td>${checks}</td><td>${fmt(r.started)}</td><td>${fmt(r.updated)}</td><td>${r.finished ? fmt(r.finished) + `<br><small>${dur(r.started, r.finished)}</small>` : '–'}</td><td>${st}${flags[r.id] ? ' <span class="tag flag" title="Re-marking the saved answers gave a different mark">CHECK</span>' : ''}</td>
+      return `<tr><td><b>${i + 1}.</b> ${esc(r.name)}</td><td>${esc((window.BRANCHES || {})[r.branch] || r.branchName || '–')}</td><td><b>${esc(r.section || '–')}</b></td><td><span class="pb"><i style="width:${Math.round(100 * r.total / 30)}%"></i></span><b style="font-size:18px">${r.total}</b>/30</td><td>${chips}</td><td>${checks}</td><td>${fmt(r.started)}</td><td>${fmt(r.updated)}</td><td>${r.finished ? fmt(r.finished) + `<br><small>${dur(r.started, r.finished)}</small>` : '–'}</td><td>${st}${flags[r.id] ? ' <span class="tag flag" title="Re-marking the saved answers gave a different mark">CHECK</span>' : ''}</td>
         <td><button class="ib" data-v="${esc(r.id)}" title="See answers">👁</button> ${r.finished ? `<button class="ib" data-o="${esc(r.id)}" title="Reopen so the student can continue">↺</button>` : ''} <button class="ib" data-d="${esc(r.id)}" title="Delete this record">🗑</button></td></tr>`; }).join('');
     $('#empty').style.display = rows.length ? 'none' : 'block';
     $('#tb').querySelectorAll('[data-v]').forEach((b) => b.onclick = () => view(b.dataset.v));
     $('#tb').querySelectorAll('[data-o]').forEach((b) => b.onclick = () => { if (confirm(`Reopen the project for ${R[b.dataset.o].name}? They can change answers and submit again.`)) write(b.dataset.o + '/finished', 0); });
     $('#tb').querySelectorAll('[data-d]').forEach((b) => b.onclick = () => { if (confirm(`Delete the record of ${R[b.dataset.d].name} (${R[b.dataset.d].section})? This cannot be undone.`)) { if (ref) ref.child(b.dataset.d).remove(); delete R[b.dataset.d]; cache(); paint(); } });
-    const N = all.length, S = all.filter((r) => r.finished).length;
-    $('#kN').textContent = N; $('#kS').textContent = S; $('#kA').textContent = N ? (all.reduce((s, r) => s + r.total, 0) / N).toFixed(1) : '–';
-    $('#kF').textContent = all.filter((r) => r.total === 30).length; $('#kL').textContent = all.filter((r) => !r.finished && now - (r.updated || 0) < 3 * 60000).length;
-    if (N) { const lost = Q.map((qq, k) => all.reduce((s, r) => s + qq.marks - Math.max(0, mk(r, k)), 0) / qq.marks); const h = lost.indexOf(Math.max(...lost)); $('#kH').textContent = `Q${h + 1}`; $('#kH').title = Q[h].title; } else $('#kH').textContent = '–';
+    const A = scope, N = A.length, S = A.filter((r) => r.finished).length;
+    $('#kN').textContent = N; $('#kS').textContent = S; $('#kA').textContent = N ? (A.reduce((s, r) => s + r.total, 0) / N).toFixed(1) : '–';
+    $('#kF').textContent = A.filter((r) => r.total === 30).length; $('#kL').textContent = A.filter((r) => !r.finished && now - (r.updated || 0) < 3 * 60000).length;
+    if (N) { const lost = Q.map((qq, k) => A.reduce((s, r) => s + qq.marks - Math.max(0, mk(r, k)), 0) / qq.marks); const h = lost.indexOf(Math.max(...lost)); $('#kH').textContent = `Q${h + 1}`; $('#kH').title = Q[h].title; } else $('#kH').textContent = '–';
   }
   function view(id) {
     const r = R[id]; if (!r) return;
-    $('#viewBox').innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><h1 style="font-size:30px;margin:0">${esc(r.name)} · ${esc(r.section)} · ${tot(r)}/30</h1><button class="ib" id="closeV" style="font-size:18px">✕ Close</button></div>
+    $('#viewBox').innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><h1 style="font-size:30px;margin:0">${esc(r.name)} · ${esc((window.BRANCHES || {})[r.branch] || r.branchName || '')} ${esc(r.section)} · ${tot(r)}/30</h1><button class="ib" id="closeV" style="font-size:18px">✕ Close</button></div>
       <p class="sub">Started ${fmt(r.started)} · last active ${fmt(r.updated)} · ${r.finished ? 'submitted ' + fmt(r.finished) : 'not submitted'}</p>` +
       Q.map((q, i) => { const best = (r.best || {})[q.id], ans = (r.answers || {})[q.id]; return `<h3 style="margin:10px 0 0">Q${i + 1}. ${esc(q.title)} — <span style="color:#5B5BF0">${mk(r, i) < 0 ? 'not checked' : mk(r, i) + ' / ' + q.marks}</span> <small style="color:#7a80a6">(${(r.checks || [])[i] || 0} checks)</small></h3>
         ${best ? `<div class="sub" style="margin:4px 0 0;font-size:14px">Answer that earned the best mark:</div><pre class="code">${esc(show(q, best))}</pre>` : ''}
@@ -127,19 +134,21 @@
   const cache = () => { try { localStorage.setItem(BK, JSON.stringify(R)); } catch (e) { } };
   function write(path, val) { if (ref) ref.child(path).set(val); else { const [id, k] = path.split('/'); R[id][k] = val; cache(); paint(); } }
   const dl = (name, mime, text) => { const a = document.createElement('a'); a.href = `data:${mime};charset=utf-8,` + encodeURIComponent(text); a.download = name; document.body.appendChild(a); a.click(); a.remove(); };
-  const sorted = () => Object.values(R).sort((a, b) => (a.section || '').localeCompare(b.section || '') || (a.name || '').localeCompare(b.name || ''));
+  const picked = () => { const b = $('#fb').value, f = $('#fs').value; return Object.entries(R).filter(([, r]) => (!b || r.branch === b) && (!f || r.section === f)); };
+  const sorted = () => picked().map(([, r]) => r).sort((a, b) => (a.branch || '').localeCompare(b.branch || '') || (a.section || '').localeCompare(b.section || '') || (a.name || '').localeCompare(b.name || ''));
+  const tagSec = () => ($('#fb').value ? $('#fb').value + '_' : 'ALL-BRANCHES_') + ($('#fs').value ? $('#fs').value + '_' : '');
   const qv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`, day = () => new Date().toISOString().slice(0, 10);
   $('#csv').onclick = () => {
-    const head = ['Name', 'Section', ...Q.map((q, i) => `Q${i + 1} ${q.title} (/${q.marks})`), ...G.STEPS.map(([s, m]) => `${s} (/${m})`), 'Total (/30)', 'Percentage', 'Checks used', 'Started', 'Last active', 'Submitted', 'Time taken', 'Status'];
-    const lines = [head.map(qv).join(',')].concat(sorted().map((r) => [r.name, r.section, ...Q.map((q, i) => mk(r, i) < 0 ? 0 : mk(r, i)), ...stepMarks(r), tot(r), Math.round(100 * tot(r) / 30) + '%', (r.checks || []).reduce((a, b) => a + (b || 0), 0), fmt(r.started), fmt(r.updated), r.finished ? fmt(r.finished) : '', dur(r.started, r.finished), r.finished ? 'submitted' : 'not submitted'].map(qv).join(',')));
-    dl('G11_CIT_Final_Project_OnlineStore_Marks_' + day() + '.csv', 'text/csv', '﻿' + lines.join('\n'));
+    const head = ['Name', 'Branch', 'Section', ...Q.map((q, i) => `Q${i + 1} ${q.title} (/${q.marks})`), ...G.STEPS.map(([s, m]) => `${s} (/${m})`), 'Total (/30)', 'Percentage', 'Checks used', 'Started', 'Last active', 'Submitted', 'Time taken', 'Status'];
+    const lines = [head.map(qv).join(',')].concat(sorted().map((r) => [r.name, (window.BRANCHES || {})[r.branch] || r.branchName || '', r.section, ...Q.map((q, i) => mk(r, i) < 0 ? 0 : mk(r, i)), ...stepMarks(r), tot(r), Math.round(100 * tot(r) / 30) + '%', (r.checks || []).reduce((a, b) => a + (b || 0), 0), fmt(r.started), fmt(r.updated), r.finished ? fmt(r.finished) : '', dur(r.started, r.finished), r.finished ? 'submitted' : 'not submitted'].map(qv).join(',')));
+    dl('G11_CIT_Final_Project_OnlineStore_Marks_' + tagSec() + day() + '.csv', 'text/csv', '﻿' + lines.join('\n'));
   };
   $('#csvA').onclick = () => {
-    const head = ['Name', 'Section', ...Q.flatMap((q, i) => [`Q${i + 1} mark`, `Q${i + 1} answer (best)`])];
-    const lines = [head.map(qv).join(',')].concat(sorted().map((r) => [r.name, r.section, ...Q.flatMap((q, i) => [mk(r, i) < 0 ? 0 : mk(r, i), show(q, (r.best || {})[q.id] || (r.answers || {})[q.id] || '')])].map(qv).join(',')));
-    dl('G11_CIT_Final_Project_OnlineStore_Answers_' + day() + '.csv', 'text/csv', '﻿' + lines.join('\n'));
+    const head = ['Name', 'Branch', 'Section', ...Q.flatMap((q, i) => [`Q${i + 1} mark`, `Q${i + 1} answer (best)`])];
+    const lines = [head.map(qv).join(',')].concat(sorted().map((r) => [r.name, (window.BRANCHES || {})[r.branch] || r.branchName || '', r.section, ...Q.flatMap((q, i) => [mk(r, i) < 0 ? 0 : mk(r, i), show(q, (r.best || {})[q.id] || (r.answers || {})[q.id] || '')])].map(qv).join(',')));
+    dl('G11_CIT_Final_Project_OnlineStore_Answers_' + tagSec() + day() + '.csv', 'text/csv', '﻿' + lines.join('\n'));
   };
-  $('#json').onclick = () => dl('G11_CIT_Final_Project_OnlineStore_backup_' + day() + '.json', 'application/json', JSON.stringify(R, null, 1));
+  $('#json').onclick = () => dl('G11_CIT_Final_Project_OnlineStore_backup_' + tagSec() + day() + '.json', 'application/json', JSON.stringify(Object.fromEntries(picked()), null, 1));
   $('#imp').onchange = async (e) => {
     let n = 0; for (const f of e.target.files) { try { const d = JSON.parse(await f.text()); const list = d.id && d.rec ? { [d.id]: d.rec } : d; for (const [id, rec] of Object.entries(list)) { if (!rec || !rec.name) continue; const old = R[id]; if (!old || (rec.updated || 0) > (old.updated || 0)) { if (ref) await ref.child(id).set(rec); else R[id] = rec; n++; } } } catch (err) { alert(f.name + ': not a valid file.'); } }
     e.target.value = ''; cache(); paint(); alert(`${n} record(s) imported.`);
@@ -150,7 +159,24 @@
     paint(); $('#st').className = diff ? 'st bad' : 'st ok';
     $('#st').textContent = diff ? `⚠️ ${diff} record(s) marked CHECK: the saved best answer does not give the saved mark (look at their answers).` : '✅ Re-marked: every saved mark matches the saved answers.';
   };
-  $('#clear').onclick = () => { if (!confirm('Delete ALL records of this project for ALL sections? Download the CSV and the JSON backup first.')) return; if (prompt('Type DELETE to confirm') !== 'DELETE') return; if (ref) ref.remove(); R = {}; cache(); paint(); };
+  $('#clear').onclick = () => {
+    const f = $('#fs').value, b = $('#fb').value, bn = (window.BRANCHES || {})[b] || b;
+    if (f && b) { const ids = picked().map(([id]) => id); if (!ids.length) return;
+      if (!confirm(`Delete the ${ids.length} record(s) of ${bn} · section ${f} only? Other sections and branches are not touched. Download the CSV and the JSON backup first.`)) return;
+      if (prompt(`Type the section name (${f}) to confirm`) !== f) return;
+      ids.forEach((id) => { if (ref) ref.child(id).remove(); delete R[id]; }); cache(); paint(); return; }
+    const scopeTxt = b ? (f ? '' : `ALL sections of ${bn}`) : 'ALL branches and ALL sections';
+    if (!window.ADMIN_PIN) { alert('Choose your branch and your section first: you can only clear your own section.'); return; }
+    if (prompt(`Clearing ${scopeTxt}. Enter the ADMIN PIN:`) !== String(window.ADMIN_PIN)) { alert('Wrong admin PIN. Choose your branch AND section to clear only that section.'); return; }
+    if (!confirm(`Delete ${scopeTxt}? Download the CSV and the JSON backup first.`)) return;
+    if (prompt('Type DELETE to confirm') !== 'DELETE') return;
+    const ids = picked().map(([id]) => id); if (!b && !f) { if (ref) ref.remove(); R = {}; } else ids.forEach((id) => { if (ref) ref.child(id).remove(); delete R[id]; }); cache(); paint(); };
+  const upd = () => { const f = $('#fs').value, b = $('#fb').value, bn = (window.BRANCHES || {})[b] || '';
+    $('#clear').textContent = f && b ? `🗑 Clear ${bn} ${f}` : b ? `🗑 Clear all of ${bn} (admin)` : '🗑 Clear ALL (admin)';
+    $('#csv').textContent = `⬇ Marks CSV (${b ? bn : 'all branches'}${f ? ' · ' + f : ''})`;
+    try { const u = new URL(location.href); b ? u.searchParams.set('branch', b) : u.searchParams.delete('branch'); f ? u.searchParams.set('section', f) : u.searchParams.delete('section'); history.replaceState(null, '', u); } catch (e) { } };
+  $('#fs').addEventListener('input', upd); $('#fs').addEventListener('change', upd);
+  $('#fb').addEventListener('change', () => { $('#fs').value = ''; paint(); upd(); });
   function start() {
     try {
       const cfg = window.FIREBASE_CONFIG;
@@ -159,7 +185,7 @@
       ref = firebase.database().ref('sessions/' + KEY + '/records');
       ref.on('value', (s) => { R = s.val() || {}; cache(); $('#st').className = 'st ok'; $('#st').textContent = '● Live · saved online'; paint(); }, (e) => { $('#st').className = 'st bad'; $('#st').textContent = 'Database error: ' + e.message; });
     } catch (e) { $('#st').className = 'st bad'; $('#st').textContent = e.message + ' Showing the last saved copy.'; }
-    paint(); setInterval(paint, 20000);
+    paint(); upd(); setInterval(paint, 20000);
     G.ready().catch(() => {});
   }
 </script>

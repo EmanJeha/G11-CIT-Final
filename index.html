@@ -79,7 +79,7 @@
   <div class="card head" style="margin-top:10px">
     <div>
       <h1>🛒 CIT Final Project · SQL Development of an Online Store Database</h1>
-      <div class="idbox" style="margin-top:8px"><span>Name</span><b id="who">–</b><span>Class</span><b id="sec">–</b></div>
+      <div class="idbox" style="margin-top:8px"><span>Name</span><b id="who">–</b><span>Class</span><b id="sec">–</b><span>Branch</span><b id="brn">–</b></div>
     </div>
     <div style="text-align:center"><div class="mark"><span id="tot">0</span><small>MARK / 30</small></div>
       <div class="row" style="margin-top:10px;justify-content:center"><span class="st" id="conn">Connecting…</span></div>
@@ -109,14 +109,13 @@
     <div class="pill">Grade 11 · CIT Final Project</div>
     <h1 style="font-size:34px;margin-top:10px">🛒 Welcome! Who are you?</h1>
     <p class="task">Type your <b>full name</b> and your <b>class section</b>. Your teacher sees your work and your mark under this name, so write it carefully.</p>
+    <label for="br">Branch</label><select id="br" style="width:100%;font:800 20px Nunito;padding:10px 14px;border-radius:14px;border:3px solid #d5e2fb;color:var(--ink)"></select><div class="err" id="brErr"></div>
     <label for="fn">Full name (first and last name, at least)</label><input id="fn" autocomplete="off" placeholder="e.g. Noura Ahmed Alqahtani"><div class="err" id="fnErr"></div>
     <label for="fs">Section: two digits + a capital letter</label><input id="fs" autocomplete="off" maxlength="3" placeholder="e.g. 11A" style="width:150px"><div class="err" id="fsErr"></div>
     <div class="row" style="margin-top:16px"><button class="btn g" id="goBtn" style="font-size:19px">Start my project ▶</button><span class="tip" id="loginSt"></span></div>
   </div>
 </div>
 
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script src="config.js"></script>
 <script src="sql-wasm.js" onerror="this.remove()"></script>
 <script src="grader.js"></script>
@@ -124,48 +123,54 @@
 const G = Grader, Q = G.Q, $ = (s) => document.querySelector(s), esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const MAXC = window.MAX_CHECKS || 3, KEY = window.SESSION_KEY || 'g11t1-cit-final-store', LS = KEY + '-me';
 $('#maxC').textContent = MAXC;
-let REC = null, ID = null, cur = 0, root = null, online = false, saveT = null, sqlReady = false;
+let REC = null, ID = null, cur = 0, online = false, saveT = null, sqlReady = false, dirty = false;
 
-// ---------- Firebase (shared database for all teachers) ----------
-try {
-  const cfg = window.FIREBASE_CONFIG;
-  if (!window.firebase || !cfg || !cfg.apiKey || cfg.apiKey.startsWith('PASTE')) throw new Error('not configured');
-  if (!firebase.apps.length) firebase.initializeApp(cfg);
-  root = firebase.database().ref('sessions/' + KEY + '/records');
-  firebase.database().ref('.info/connected').on('value', (s) => { online = !!s.val(); conn(); });
-} catch (e) { root = null; }
-function conn() {
+// ---------- Firebase through the REST API (no open connection per student, so many branches can work at once) ----------
+const BR = window.BRANCHES || { salamah: 'Al Salamah' };
+let DBURL = null;
+try { const cfg = window.FIREBASE_CONFIG; if (!cfg || !cfg.databaseURL || /your-project/.test(cfg.databaseURL)) throw 0; DBURL = cfg.databaseURL.replace(/\/$/, '') + '/sessions/' + encodeURIComponent(KEY) + '/records/'; } catch (e) { DBURL = null; }
+const root = DBURL;
+async function rest(method, path, body) {
+  const r = await fetch(DBURL + path.split('/').map(encodeURIComponent).join('/') + '.json', { method, body: body === undefined ? undefined : JSON.stringify(body), headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status); return r.json();
+}
+function conn(err) {
   const c = $('#conn');
-  if (!root) { c.className = 'st bad'; c.textContent = '⚠️ Not connected: saved on this computer only. Tell your teacher.'; return; }
-  c.className = online ? 'st ok' : 'st warn'; c.textContent = online ? '● Saved online' : '○ Offline: will save when back online';
+  if (!DBURL) { c.className = 'st bad'; c.textContent = '⚠️ Not connected: saved on this computer only. Tell your teacher.'; return; }
+  c.className = online ? 'st ok' : 'st warn'; c.textContent = online ? '● Saved online' : (err ? '○ Not saved online yet: retrying…' : 'Connecting…');
 }
 conn();
+// branch list (a link like index.html?branch=salamah chooses and locks the branch)
+(() => { const want = (new URLSearchParams(location.search).get('branch') || '').toLowerCase(), sel = $('#br');
+  sel.innerHTML = (want && BR[want] ? '' : '<option value="">— choose your branch —</option>') + Object.entries(BR).filter(([k]) => !want || !BR[want] || k === want).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+  if (want && BR[want]) { sel.value = want; sel.disabled = true; } })();
 
 // ---------- identity ----------
 const NAME_RE = /^[A-Za-z؀-ۿ][A-Za-z؀-ۿ'\-]+(\s+[A-Za-z؀-ۿ][A-Za-z؀-ۿ'\-]+)+$/, SEC_RE = /^\d{2}[A-Z]$/;
 const tidy = (n) => n.trim().replace(/\s+/g, ' ').split(' ').map((w) => w ? w[0].toUpperCase() + w.slice(1) : w).join(' ');
 $('#fs').addEventListener('input', () => { const v = $('#fs').value; $('#fs').value = v.replace(/[^0-9A-Za-z]/g, '').replace(/^(\d{2})([a-z])/, (m, a, b) => a + b.toUpperCase()); });
 function checkId() {
-  const n = tidy($('#fn').value), s = $('#fs').value.trim(); let ok = true;
+  const n = tidy($('#fn').value), s = $('#fs').value.trim(), b = $('#br').value; let ok = true;
+  if (!b) { $('#brErr').textContent = 'Choose your branch.'; ok = false; } else $('#brErr').textContent = '';
   if (!NAME_RE.test(n)) { $('#fnErr').textContent = 'Write your FULL name: at least first and last name, letters only.'; $('#fn').classList.add('badin'); ok = false; } else { $('#fnErr').textContent = ''; $('#fn').classList.remove('badin'); }
   if (!SEC_RE.test(s)) { $('#fsErr').textContent = 'Section must be two digits followed by ONE capital letter, e.g. 11A.'; $('#fs').classList.add('badin'); ok = false; } else { $('#fsErr').textContent = ''; $('#fs').classList.remove('badin'); }
-  return ok ? { name: n, section: s } : null;
+  return ok ? { name: n, section: s, branch: b } : null;
 }
-const makeId = (sec, name) => (sec + '_' + name).toLowerCase().replace(/[.#$\[\]\/\s'\-]+/g, '_');
+const makeId = (br, sec, name) => (br + '_' + sec + '_' + name).toLowerCase().replace(/[.#$\[\]\/\s'\-]+/g, '_');
 function blank(name, section) { return { v: 2, name, section, started: Date.now(), updated: Date.now(), finished: 0, answers: {}, best: {}, marks: Q.map(() => -1), checks: Q.map(() => 0), total: 0, max: 30, pct: 0, done: 0, totalQ: Q.length, names: Q.map((q) => q.title) }; }
 const TYPE = { fill: '✏️ Fill in the blanks', write: '⌨️ Write the SQL', match: '🔗 Matching', mcq: '🔘 Multiple choice' }, maxOf = (q) => q.checks || MAXC;
 $('#goBtn').onclick = async () => {
   const id = checkId(); if (!id) return;
   $('#goBtn').disabled = true; $('#loginSt').textContent = 'Opening your project…';
-  ID = makeId(id.section, id.name);
+  ID = makeId(id.branch, id.section, id.name);
   let local = null; try { const L = JSON.parse(localStorage.getItem(LS) || 'null'); if (L && L.id === ID) local = L.rec; } catch (e) { }
   let remote = null;
-  if (root) { try { remote = (await Promise.race([root.child(ID).once('value'), new Promise((_, r) => setTimeout(() => r(new Error('timeout')), 8000))])).val(); } catch (e) { } }
+  if (DBURL) { try { remote = await Promise.race([rest('GET', ID), new Promise((_, r) => setTimeout(() => r(new Error('timeout')), 8000))]); online = true; } catch (e) { online = false; } conn(!online); }
   REC = [remote, local].filter((r) => r && r.v === 2).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0] || blank(id.name, id.section);
-  REC.name = id.name; REC.section = id.section; REC.answers ||= {}; REC.best ||= {};
+  REC.name = id.name; REC.section = id.section; REC.branch = id.branch; REC.branchName = BR[id.branch]; REC.answers ||= {}; REC.best ||= {};
   if (!REC.marks || REC.marks.length !== Q.length) REC.marks = Q.map(() => -1); if (!REC.checks || REC.checks.length !== Q.length) REC.checks = Q.map(() => 0);
-  $('#loginOv').style.display = 'none'; $('#who').textContent = REC.name; $('#sec').textContent = REC.section;
-  if (root) root.child(ID + '/finished').on('value', (s) => { const f = s.val() || 0; if (REC && f !== REC.finished) { REC.finished = f; paintAll(); } });
+  $('#loginOv').style.display = 'none'; $('#who').textContent = REC.name; $('#sec').textContent = REC.section; $('#brn').textContent = BR[REC.branch];
+  if (DBURL) setInterval(async () => { try { const f = (await rest('GET', ID + '/finished')) || 0; online = true; conn(); if (REC && !dirty && f !== REC.finished) { REC.finished = f; save(true); paintAll(); } } catch (e) { online = false; conn(true); } if (dirty) save(true); }, 30000);   // teacher reopened? + retry unsaved work
   save(true); paintAll();
 };
 ['#fn', '#fs'].forEach((s) => $(s).addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#goBtn').click(); }));
@@ -174,7 +179,9 @@ $('#goBtn').onclick = async () => {
 function totals() { const m = REC.marks.map((x) => Math.max(0, x)); REC.total = m.reduce((a, b) => a + b, 0); REC.done = REC.marks.filter((x, i) => x === Q[i].marks).length; REC.pct = Math.round(100 * REC.total / 30); REC.tasks = REC.marks.map((x, i) => x === Q[i].marks); }
 function save(now) {
   if (!REC) return; clearTimeout(saveT);
-  const go = () => { REC.updated = Date.now(); totals(); try { localStorage.setItem(LS, JSON.stringify({ id: ID, rec: REC })); } catch (e) { } if (root) root.child(ID).set(REC).catch((e) => { $('#conn').className = 'st bad'; $('#conn').textContent = 'Save error: ' + e.message; }); };
+  const go = () => { REC.updated = Date.now(); totals(); try { localStorage.setItem(LS, JSON.stringify({ id: ID, rec: REC })); } catch (e) { }
+    if (!DBURL) return; dirty = true; const snap = JSON.parse(JSON.stringify(REC));
+    rest('PUT', ID, snap).then(() => { if (REC.updated === snap.updated) dirty = false; online = true; conn(); }).catch(() => { online = false; conn(true); }); };
   now ? go() : (saveT = setTimeout(go, 1500));
 }
 window.addEventListener('beforeunload', () => { if (saveT) save(true); });
